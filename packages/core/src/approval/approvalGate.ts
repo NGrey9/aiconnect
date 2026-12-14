@@ -50,7 +50,7 @@ export const DECLINED = toolError(
 );
 
 export function expired(timeoutMs: number): string {
-  const minutes = Number.isFinite(timeoutMs) ? Math.max(1, Math.round(timeoutMs / MINUTE)) : 1;
+  const minutes = Math.max(1, Math.round(timeoutMs / MINUTE));
   const delay = `${minutes} minute${minutes === 1 ? '' : 's'}`;
   return toolError(`the visitor did not answer the approval card within ${delay}, so the action did not run. Call it `
     + 'again only if the visitor asks you to.');
@@ -75,7 +75,7 @@ function policyNow({ policy }: ConversationApproval, memory: ApprovalMemory): Ap
 function scheduleExpiry(delayMs: number): { promise: Promise<'expired'>; cancel: () => void } {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let cancelled = false;
-  let remaining = delayMs > 0 ? delayMs : 0;
+  let remaining = delayMs;
 
   const promise = new Promise<'expired'>((resolve) => {
     const step = () => {
@@ -107,9 +107,9 @@ function scheduleExpiry(delayMs: number): { promise: Promise<'expired'>; cancel:
 }
 
 // `Infinity` and finite delays of 2^84 ms or more cannot shrink by `MAX_TIMER_MS` in IEEE 754 doubles, so they wait
-// without a timer; requiring `> 0` lets `-Infinity` still expire at 0 ms.
+// without a timer. The policy holds no other delay that is not above 0 (checkApprovalPolicy).
 function neverExpires(timeoutMs: number): boolean {
-  return timeoutMs > 0 && timeoutMs - MAX_TIMER_MS === timeoutMs;
+  return timeoutMs - MAX_TIMER_MS === timeoutMs;
 }
 
 // The visitor's answer, `expired` once the delay passes, or Stop's reason as soon as the visitor stops.

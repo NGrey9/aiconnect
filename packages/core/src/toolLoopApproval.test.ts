@@ -10,6 +10,7 @@ import type { ConversationApproval } from './approval/approvalGate.ts';
 import { DECLINED, DENIED } from './approval/approvalGate.ts';
 import { APPROVAL_INSTRUCTIONS } from './approval/approvalInstructions.ts';
 import { createApprovalMemory } from './approval/approvalMemory.ts';
+import { approvalPolicyOf } from './approval/approvalPolicy.ts';
 import type { ApprovalAnswer, ApprovalPolicy, ApprovalRequest } from './approval/approvalPolicy.ts';
 import { runConversation } from './toolLoop.ts';
 import type { ChatMessage, ChatRequest, ProviderSession, ToolCall, ToolSource } from './types.ts';
@@ -360,24 +361,16 @@ test('a Stop before or during a long or infinite delay rejects at once with no l
   assert.equal(scheduled.mock.callCount(), 2);
 });
 
-test('a card with a non-positive or non-numeric delay clamps to 0 ms and expires cleanly', async (context) => {
-  context.mock.timers.enable({ apis: ['setTimeout'] });
-  const scheduled = context.mock.method(globalThis, 'setTimeout');
-
+test('a delay that is not above 0 is refused before the model is asked, as approvalPolicyOf refuses it', async () => {
   for (const timeoutMs of [0, -5_000, -Infinity, Number.NaN]) {
     const { tools, ran } = bookshop();
     const { session, requests } = playedSession([calling(ORDER), says('No answer.')]);
-    const { approval, updates, shown } = openCard({ mode: 'ask', timeoutMs });
-    const run = runConversation({ session, tools, messages: QUESTION, approval });
-    await shown;
-    context.mock.timers.tick(0);
-    await run;
+    const { approval } = answering({ mode: 'ask', timeoutMs });
+    await assert.rejects(runConversation({ session, tools, messages: QUESTION, approval }), RangeError);
+    assert.throws(() => approvalPolicyOf({ mode: 'ask', timeoutMs }), RangeError);
+    assert.equal(requests.length, 0);
     assert.equal(ran.length, 0);
-    assert.deepEqual(updates, ['o1:expired']);
-    assert.match(String(requests[1].messages.at(-1)?.content), /did not answer the approval card within 1 minute,/);
   }
-
-  assert.deepEqual(scheduled.mock.calls.map((call) => call.arguments[1]), [0, 0, 0, 0]);
 });
 
 test('a Stop while a card waits ends the conversation at once and runs nothing', async () => {

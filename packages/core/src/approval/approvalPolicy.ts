@@ -26,7 +26,8 @@ export interface ApprovalPolicy {
   mode?: ApprovalMode;
   // The site's rules, read in order: the first one that matches a call settles it.
   rules?: ApprovalRule[];
-  // How long a card waits for the visitor before the call counts as declined, 10 minutes when left out.
+  // How long a card waits for the visitor before the call counts as declined, 10 minutes when left out. A number of
+  // milliseconds above 0, or Infinity for a card that waits until the visitor answers or stops.
   timeoutMs?: number;
 }
 
@@ -71,6 +72,15 @@ export interface ApprovalUpdate {
 
 export const DEFAULT_APPROVAL_TIMEOUT_MS = 10 * 60 * 1000;
 
+// Refuses a policy whose delay no card can keep, such as 0, a negative number or NaN, where the site sets it.
+export function checkApprovalPolicy(policy: ApprovalPolicy): ApprovalPolicy {
+  const { timeoutMs } = policy;
+  if (timeoutMs !== undefined && !(timeoutMs > 0)) {
+    throw new RangeError(`An approval card's timeoutMs must be above 0, or Infinity, and was ${String(timeoutMs)}`);
+  }
+  return policy;
+}
+
 export function approvalPolicyOf(setting: ApprovalSetting): ApprovalPolicy {
-  return typeof setting === 'string' ? { mode: setting } : setting;
+  return checkApprovalPolicy(typeof setting === 'string' ? { mode: setting } : setting);
 }
