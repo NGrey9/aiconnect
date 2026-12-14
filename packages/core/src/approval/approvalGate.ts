@@ -41,6 +41,8 @@ export interface GateContext {
 }
 
 const MINUTE = 60_000;
+// Node.js and browsers keep a `setTimeout` delay in a 32-bit signed integer; any larger value overflows to 1 ms.
+const MAX_TIMER_MS = 2_147_483_647;
 
 export const DENIED = toolError('this site does not allow this action, so it did not run');
 export const DECLINED = toolError(
@@ -48,7 +50,7 @@ export const DECLINED = toolError(
 );
 
 export function expired(timeoutMs: number): string {
-  const minutes = Math.max(1, Math.round(timeoutMs / MINUTE));
+  const minutes = Number.isFinite(timeoutMs) ? Math.max(1, Math.round(timeoutMs / MINUTE)) : 1;
   const delay = `${minutes} minute${minutes === 1 ? '' : 's'}`;
   return toolError(`the visitor did not answer the approval card within ${delay}, so the action did not run. Call it `
     + 'again only if the visitor asks you to.');
@@ -69,16 +71,57 @@ function policyNow({ policy }: ConversationApproval, memory: ApprovalMemory): Ap
   return policy.mode === 'auto' && memory.fellBack ? { ...policy, mode: 'ask' } : policy;
 }
 
+// Resolves to `'expired'` after `delayMs`, chaining timers when the delay exceeds `MAX_TIMER_MS`.
+function scheduleExpiry(delayMs: number): { promise: Promise<'expired'>; cancel: () => void } {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let cancelled = false;
+  let remaining = delayMs > 0 ? delayMs : 0;
+
+  const promise = new Promise<'expired'>((resolve) => {
+    const step = () => {
+      if (cancelled) {
+        return;
+      }
+      const chunk = Math.min(remaining, MAX_TIMER_MS);
+      remaining -= chunk;
+      timer = setTimeout(() => {
+        if (cancelled) {
+          return;
+        }
+        if (remaining > 0) {
+          step();
+          return;
+        }
+        resolve('expired');
+      }, chunk);
+    };
+    step();
+  });
+
+  const cancel = () => {
+    cancelled = true;
+    clearTimeout(timer);
+  };
+
+  return { promise, cancel };
+}
+
+// `Infinity` and finite delays of 2^84 ms or more cannot shrink by `MAX_TIMER_MS` in IEEE 754 doubles, so they wait
+// without a timer; requiring `> 0` lets `-Infinity` still expire at 0 ms.
+function neverExpires(timeoutMs: number): boolean {
+  return timeoutMs > 0 && timeoutMs - MAX_TIMER_MS === timeoutMs;
+}
+
 // The visitor's answer, `expired` once the delay passes, or Stop's reason as soon as the visitor stops.
 async function answerWithin(answer: Promise<ApprovalAnswer>, timeoutMs: number, signal?: AbortSignal) {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const expiry = new Promise<'expired'>((resolve) => {
-    timer = setTimeout(() => resolve('expired'), timeoutMs);
-  });
+  if (signal?.aborted || neverExpires(timeoutMs)) {
+    return untilStopped(answer, signal);
+  }
+  const expiry = scheduleExpiry(timeoutMs);
   try {
-    return await untilStopped(Promise.race([answer, expiry]), signal);
+    return await untilStopped(Promise.race([answer, expiry.promise]), signal);
   } finally {
-    clearTimeout(timer);
+    expiry.cancel();
   }
 }
 
